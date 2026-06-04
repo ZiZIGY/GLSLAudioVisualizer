@@ -31,7 +31,7 @@ jobs:
       - name: Build core package
         run: yarn --cwd packages/core build
 
-      - name: Build documentation
+      - name: Build
         run: yarn build
 
       - name: Deploy to GitHub Pages
