@@ -1,5 +1,4 @@
-// ─── 3D Simplex Noise (Ashima Arts) ──────────────────────────────────────────
-const SNOISE = `
+// ─── Simplex 3D Noise (Ashima Arts) ──────────────────────────────────────────
 vec3 _m3(vec3 x){return x-floor(x*(1./289.))*289.;}
 vec4 _m4(vec4 x){return x-floor(x*(1./289.))*289.;}
 vec4 _pp(vec4 x){return _m4(((x*34.)+1.)*x);}
@@ -23,12 +22,9 @@ float snoise(vec3 v){
   p0*=norm.x;p1*=norm.y;p2*=norm.z;p3*=norm.w;
   vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.);m=m*m;
   return 42.*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
-}`;
+}
 
-// ─── Vertex shader ────────────────────────────────────────────────────────────
-// Algorithm: 2D grid → fractal noise displacement (3 axes, ncs.glsl swizzles)
-//            → sphere projection (1.frag feather algorithm)
-export const VERT = `
+// ─── Uniforms & attributes ────────────────────────────────────────────────────
 uniform float uTime;
 uniform float uEnergy;
 uniform float uBass;
@@ -46,10 +42,7 @@ attribute vec2 aGrid;
 varying vec3  vNormal;
 varying float vNoise;
 
-${SNOISE}
-
-// Three FBM evaluations with proper axis swizzles from 1.frag:
-// old.xyzw → nX, old.yzxw → nY, old.zxyw → nZ
+// ─── Noise axes (swizzled for smooth 3D flow) ─────────────────────────────────
 float nX(float px, float py, float t, float fS) {
   return snoise(vec3(px * fS, (py + uFlowSpeed * t) * fS, 0.015 * t));
 }
@@ -65,12 +58,13 @@ void main() {
   vec3  p  = vec3(px, py, 0.0);
   float fS = uNoiseScale;
 
-  // displaceX/Y/Z ratios: 110, 95, 115 from ncs.glsl (normalised to half-height 190px)
-  p.x += uEnergy * uDisplacement * 0.579 * nX(px, py, uTime, fS);
-  p.y += uEnergy * uDisplacement * 0.500 * nY(px, py, uTime, fS);
-  p.z += uEnergy * uDisplacement * 0.605 * nZ(px, py, uTime, fS);
+  // Bass gates displacement: 25% floor keeps the sphere alive, full amplitude only on bass hits
+  float dispScale = 0.25 + 0.75 * uBass;
+  p.x += dispScale * uEnergy * uDisplacement * 0.579 * nX(px, py, uTime, fS);
+  p.y += dispScale * uEnergy * uDisplacement * 0.500 * nY(px, py, uTime, fS);
+  p.z += dispScale * uEnergy * uDisplacement * 0.605 * nZ(px, py, uTime, fS);
 
-  // Sphere projection — exact 1.frag algorithm, feather=0.45 by default
+  // Sphere projection
   float radius = uBaseRadius + uBass * uBassScale;
   float dist   = length(p);
   if (dist > 0.001 && dist < radius) {
@@ -86,45 +80,4 @@ void main() {
   gl_Position  = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   float spark  = snoise(vec3(aGrid * 30.0, uTime * 2.0)) * 0.5 + 0.5;
   gl_PointSize = uPointSize + spark * uEnergy * uSparkle;
-}`;
-
-// ─── Fragment shader ──────────────────────────────────────────────────────────
-export const FRAG = `
-uniform float uColorMode;
-uniform vec3  uColorA;
-uniform vec3  uColorB;
-uniform float uHueSpeed;
-uniform float uTime;
-uniform float uEnergy;
-uniform float uOpacity;
-uniform float uColorVariance;
-uniform float uSoftness;
-
-varying vec3  vNormal;
-varying float vNoise;
-
-vec3 hueShift(vec3 c, float s) {
-  vec3 k = vec3(0.57735);
-  return c * cos(s * 6.2832) + cross(k, c) * sin(s * 6.2832) + k * dot(k, c) * (1.0 - cos(s * 6.2832));
 }
-
-void main() {
-  vec2  uv = gl_PointCoord - 0.5;
-  float d  = length(uv);
-  if (d > 0.5) discard;
-  float a = smoothstep(0.5, uSoftness, d);
-
-  vec3 col;
-  if (uColorMode < 0.5) {
-    col = uColorA;
-  } else if (uColorMode < 1.5) {
-    col = mix(uColorA, uColorB, vNormal.y * 0.5 + 0.5);
-  } else if (uColorMode < 2.5) {
-    col = mix(uColorA, uColorB, uEnergy);
-  } else {
-    col = hueShift(uColorA, uTime * uHueSpeed);
-  }
-
-  col = clamp(col + col * vNoise * uColorVariance, 0.0, 2.0);
-  gl_FragColor = vec4(col, a * uOpacity);
-}`;

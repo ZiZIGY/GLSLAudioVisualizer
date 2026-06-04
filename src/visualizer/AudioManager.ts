@@ -145,6 +145,17 @@ export class AudioManager {
     };
   }
 
+  // ─── External audio source ────────────────────────────────────────────────
+  connectExternalNode(node: AudioNode): void {
+    if (!this.audioCtx) this.init();
+    node.connect(this.analyser!);
+  }
+
+  getAudioContext(): AudioContext {
+    if (!this.audioCtx) this.init();
+    return this.audioCtx!;
+  }
+
   // ─── Cleanup ───────────────────────────────────────────────────────────────
   dispose(): void {
     this.audioCtx?.close();

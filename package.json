@@ -35,5 +35,8 @@
     "vite-plugin-dts": "^4.5.4",
     "vue": "^3.5.34",
     "vue-tsc": "^3.2.8"
+  },
+  "dependencies": {
+    "glsl-audio-visualizer": "^1.0.1"
   }
 }

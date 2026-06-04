@@ -1,23 +1,36 @@
 <script setup lang="ts">
-  import { ref, reactive, onMounted, onUnmounted } from 'vue';
+  import { ref, reactive, onMounted, onUnmounted, watchEffect } from 'vue';
   import { DEFAULTS, COLOR_MODES } from '../visualizer/config';
   import type { VisualizerConfig } from '../visualizer/config';
-  import { AudioManager } from '../visualizer/AudioManager';
-  import { Renderer } from '../visualizer/Renderer';
+  import { GLSLAudioVisualizer } from 'glsl-audio-visualizer';
 
   // ─── Settings ─────────────────────────────────────────────────────────────────
   const cfgOpen = ref(false);
   const colorModes = COLOR_MODES;
-  const cfg = reactive<VisualizerConfig>({ ...DEFAULTS });
+
+  const cfg = reactive<VisualizerConfig>({
+    color: { ...DEFAULTS.color, colors: [...DEFAULTS.color.colors] },
+    sphere: { ...DEFAULTS.sphere },
+    displacement: { ...DEFAULTS.displacement },
+    particles: { ...DEFAULTS.particles },
+    bloom: { ...DEFAULTS.bloom },
+    audio: { ...DEFAULTS.audio },
+  });
+
   function resetSettings() {
-    Object.assign(cfg, DEFAULTS);
+    cfg.color = { ...DEFAULTS.color, colors: [...DEFAULTS.color.colors] };
+    cfg.sphere = { ...DEFAULTS.sphere };
+    cfg.displacement = { ...DEFAULTS.displacement };
+    cfg.particles = { ...DEFAULTS.particles };
+    cfg.bloom = { ...DEFAULTS.bloom };
+    cfg.audio = { ...DEFAULTS.audio };
   }
 
   // ─── DOM refs ─────────────────────────────────────────────────────────────────
-  const canvasRef = ref<HTMLCanvasElement>();
+  const mountRef = ref<HTMLDivElement>();
   const fileInput = ref<HTMLInputElement>();
 
-  // ─── Audio reactive state (updated via AudioManager callbacks) ────────────────
+  // ─── Audio reactive state (updated via visualizer callback) ──────────────────
   const audioReady = ref(false);
   const playing = ref(false);
   const trackName = ref('');
@@ -25,46 +38,42 @@
   const currentTime = ref(0);
   const duration = ref(0);
 
-  const audio = new AudioManager();
-  audio.onStateChange = (state) => {
-    audioReady.value = state.ready;
-    playing.value = state.playing;
-    trackName.value = state.trackName;
-    progress.value = state.progress;
-    currentTime.value = state.currentTime;
-    duration.value = state.duration;
-  };
+  // ─── Visualizer ───────────────────────────────────────────────────────────────
+  let viz: GLSLAudioVisualizer | null = null;
 
-  // ─── Renderer ─────────────────────────────────────────────────────────────────
-  let renderer: Renderer | null = null;
-  let rafId = 0;
-
-  function animate() {
-    rafId = requestAnimationFrame(animate);
-    const t = (performance.now() - renderer!.startTime) / 1000;
-    const levels = audio.getLevels(cfg.bassBoost, cfg.energyBoost);
-    renderer!.update(t, levels.bass, levels.energy, cfg);
-    audio.tickProgress();
-  }
+  // Sync reactive config to visualizer whenever any property changes.
+  // Snapshot must be built before the optional call — viz?.method(arg) short-circuits
+  // before evaluating arg when viz is null, so Vue would track zero dependencies.
+  watchEffect(() => {
+    const snapshot: VisualizerConfig = {
+      color: { ...cfg.color, colors: [...cfg.color.colors] },
+      sphere: { ...cfg.sphere },
+      displacement: { ...cfg.displacement },
+      particles: { ...cfg.particles },
+      bloom: { ...cfg.bloom },
+      audio: { ...cfg.audio },
+    };
+    viz?.setConfig(snapshot);
+  });
 
   // ─── Event handlers ───────────────────────────────────────────────────────────
   function togglePlay() {
-    audio.togglePlay();
+    viz?.togglePlay();
   }
   function eject() {
-    audio.eject();
+    viz?.eject();
   }
   function onFileChange(e: Event) {
     const f = (e.target as HTMLInputElement).files?.[0];
-    if (f) audio.loadFile(f);
+    if (f) viz?.loadAudio(f);
   }
   function onDrop(e: DragEvent) {
     const f = e.dataTransfer?.files?.[0];
-    if (f) audio.loadFile(f);
+    if (f) viz?.loadAudio(f);
   }
   function seek(e: MouseEvent) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    audio.seek((e.clientX - rect.left) / rect.width);
+    viz?.seek((e.clientX - rect.left) / rect.width);
   }
   function formatTime(s: number) {
     return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -72,21 +81,32 @@
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────────
   onMounted(() => {
-    if (canvasRef.value) {
-      renderer = new Renderer(canvasRef.value, cfg);
-      animate();
-    }
+    if (!mountRef.value) return;
+
+    viz = new GLSLAudioVisualizer(mountRef.value, cfg);
+
+    viz.onAudioStateChange = (state) => {
+      audioReady.value = state.ready;
+      playing.value = state.playing;
+      trackName.value = state.trackName;
+      progress.value = state.progress;
+      currentTime.value = state.currentTime;
+      duration.value = state.duration;
+    };
   });
+
   onUnmounted(() => {
-    cancelAnimationFrame(rafId);
-    renderer?.dispose();
-    audio.dispose();
+    viz?.dispose();
+    viz = null;
   });
 </script>
 
 <template>
   <div class="visualizer-container">
-    <canvas ref="canvasRef" />
+    <div
+      ref="mountRef"
+      class="viz-mount"
+    />
 
     <!-- Upload overlay -->
     <div
@@ -279,48 +299,59 @@
             >
               <input
                 type="radio"
-                v-model="cfg.colorMode"
+                v-model="cfg.color.mode"
                 :value="m.v"
               />
               <span>{{ m.l }}</span>
             </label>
           </div>
         </div>
-        <div class="cfg-row">
-          <span class="cfg-label">Color A</span>
-          <input
-            type="color"
-            class="cfg-color"
-            v-model="cfg.color1"
-          />
-          <span class="cfg-val">{{ cfg.color1 }}</span>
-        </div>
         <div
+          v-for="(color, i) in cfg.color.colors"
+          :key="i"
           class="cfg-row"
-          v-if="cfg.colorMode !== 'solid'"
         >
-          <span class="cfg-label">Color B</span>
+          <span class="cfg-label">Color {{ i + 1 }}</span>
           <input
             type="color"
             class="cfg-color"
-            v-model="cfg.color2"
+            :value="color"
+            @input="
+              cfg.color.colors[i] = ($event.target as HTMLInputElement).value
+            "
           />
-          <span class="cfg-val">{{ cfg.color2 }}</span>
+          <span class="cfg-val">{{ color }}</span>
+          <button
+            v-if="cfg.color.colors.length > 1"
+            class="cfg-color-remove"
+            @click="cfg.color.colors.splice(i, 1)"
+            >×</button
+          >
         </div>
         <div
           class="cfg-row"
-          v-if="cfg.colorMode === 'hue'"
+          v-if="cfg.color.colors.length < 16"
+        >
+          <button
+            class="cfg-color-add"
+            @click="cfg.color.colors.push('#ffffff')"
+            >+ color</button
+          >
+        </div>
+        <div
+          class="cfg-row"
+          v-if="cfg.color.mode === 'hue'"
         >
           <span class="cfg-label">Hue speed</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.hueSpeed"
+            v-model.number="cfg.color.hueSpeed"
             min="0"
             max="0.5"
             step="0.005"
           />
-          <span class="cfg-val">{{ cfg.hueSpeed.toFixed(3) }}</span>
+          <span class="cfg-val">{{ cfg.color.hueSpeed.toFixed(3) }}</span>
         </div>
       </div>
 
@@ -332,24 +363,24 @@
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.baseRadius"
+            v-model.number="cfg.sphere.baseRadius"
             min="0.3"
             max="2.0"
             step="0.01"
           />
-          <span class="cfg-val">{{ cfg.baseRadius.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.sphere.baseRadius.toFixed(2) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Bass scale</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.bassScale"
+            v-model.number="cfg.sphere.bassScale"
             min="0"
             max="0.8"
             step="0.01"
           />
-          <span class="cfg-val">{{ cfg.bassScale.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.sphere.bassScale.toFixed(2) }}</span>
         </div>
       </div>
 
@@ -361,48 +392,54 @@
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.displacement"
+            v-model.number="cfg.displacement.amplitude"
             min="0"
             max="1.2"
             step="0.01"
           />
-          <span class="cfg-val">{{ cfg.displacement.toFixed(2) }}</span>
+          <span class="cfg-val">{{
+            cfg.displacement.amplitude.toFixed(2)
+          }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Noise scale</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.noiseScale"
+            v-model.number="cfg.displacement.noiseScale"
             min="0.5"
             max="6.0"
             step="0.1"
           />
-          <span class="cfg-val">{{ cfg.noiseScale.toFixed(1) }}</span>
+          <span class="cfg-val">{{
+            cfg.displacement.noiseScale.toFixed(1)
+          }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Flow speed</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.flowSpeed"
+            v-model.number="cfg.displacement.flowSpeed"
             min="0"
             max="0.15"
             step="0.001"
           />
-          <span class="cfg-val">{{ cfg.flowSpeed.toFixed(3) }}</span>
+          <span class="cfg-val">{{
+            cfg.displacement.flowSpeed.toFixed(3)
+          }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Feather</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.feather"
+            v-model.number="cfg.sphere.feather"
             min="0.05"
             max="1.0"
             step="0.01"
           />
-          <span class="cfg-val">{{ cfg.feather.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.sphere.feather.toFixed(2) }}</span>
         </div>
       </div>
 
@@ -414,74 +451,60 @@
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.pointSize"
+            v-model.number="cfg.particles.size"
             min="0.5"
             max="5.0"
             step="0.1"
           />
-          <span class="cfg-val">{{ cfg.pointSize.toFixed(1) }}</span>
+          <span class="cfg-val">{{ cfg.particles.size.toFixed(1) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Opacity</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.opacity"
+            v-model.number="cfg.particles.opacity"
             min="0.005"
             max="0.4"
             step="0.005"
           />
-          <span class="cfg-val">{{ cfg.opacity.toFixed(3) }}</span>
+          <span class="cfg-val">{{ cfg.particles.opacity.toFixed(3) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Softness</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.softness"
+            v-model.number="cfg.particles.softness"
             min="0.0"
             max="0.49"
             step="0.01"
           />
-          <span class="cfg-val">{{ cfg.softness.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.particles.softness.toFixed(2) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Sparkle</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.sparkle"
+            v-model.number="cfg.particles.sparkle"
             min="0"
             max="4.0"
             step="0.1"
           />
-          <span class="cfg-val">{{ cfg.sparkle.toFixed(1) }}</span>
+          <span class="cfg-val">{{ cfg.particles.sparkle.toFixed(1) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Variance</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.colorVariance"
+            v-model.number="cfg.particles.variance"
             min="0"
             max="1.5"
             step="0.05"
           />
-          <span class="cfg-val">{{ cfg.colorVariance.toFixed(2) }}</span>
-        </div>
-      </div>
-
-      <!-- BACKGROUND -->
-      <div class="cfg-section">
-        <div class="cfg-section-title">Background</div>
-        <div class="cfg-row">
-          <span class="cfg-label">Color</span>
-          <input
-            type="color"
-            class="cfg-color"
-            v-model="cfg.bgColor"
-          />
-          <span class="cfg-val">{{ cfg.bgColor }}</span>
+          <span class="cfg-val">{{ cfg.particles.variance.toFixed(2) }}</span>
         </div>
       </div>
 
@@ -493,36 +516,36 @@
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.bloomStrength"
+            v-model.number="cfg.bloom.strength"
             min="0"
             max="4.0"
             step="0.05"
           />
-          <span class="cfg-val">{{ cfg.bloomStrength.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.bloom.strength.toFixed(2) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Radius</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.bloomRadius"
+            v-model.number="cfg.bloom.radius"
             min="0"
             max="2.0"
             step="0.05"
           />
-          <span class="cfg-val">{{ cfg.bloomRadius.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.bloom.radius.toFixed(2) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Threshold</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.bloomThreshold"
+            v-model.number="cfg.bloom.threshold"
             min="0"
             max="1.0"
             step="0.01"
           />
-          <span class="cfg-val">{{ cfg.bloomThreshold.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.bloom.threshold.toFixed(2) }}</span>
         </div>
       </div>
 
@@ -534,48 +557,48 @@
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.attackSpeed"
+            v-model.number="cfg.audio.attackSpeed"
             min="0.02"
             max="0.8"
             step="0.01"
           />
-          <span class="cfg-val">{{ cfg.attackSpeed.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.audio.attackSpeed.toFixed(2) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Release</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.releaseSpeed"
+            v-model.number="cfg.audio.releaseSpeed"
             min="0.01"
             max="0.4"
             step="0.005"
           />
-          <span class="cfg-val">{{ cfg.releaseSpeed.toFixed(3) }}</span>
+          <span class="cfg-val">{{ cfg.audio.releaseSpeed.toFixed(3) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Bass boost</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.bassBoost"
+            v-model.number="cfg.audio.bassBoost"
             min="0.5"
             max="3.0"
             step="0.05"
           />
-          <span class="cfg-val">{{ cfg.bassBoost.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.audio.bassBoost.toFixed(2) }}</span>
         </div>
         <div class="cfg-row">
           <span class="cfg-label">Energy boost</span>
           <input
             type="range"
             class="cfg-slider"
-            v-model.number="cfg.energyBoost"
+            v-model.number="cfg.audio.energyBoost"
             min="0.5"
             max="3.0"
             step="0.05"
           />
-          <span class="cfg-val">{{ cfg.energyBoost.toFixed(2) }}</span>
+          <span class="cfg-val">{{ cfg.audio.energyBoost.toFixed(2) }}</span>
         </div>
       </div>
     </div>
@@ -586,14 +609,11 @@
   .visualizer-container {
     position: fixed;
     inset: 0;
-    background: #000;
     overflow: hidden;
   }
-  canvas {
+  .viz-mount {
     position: absolute;
     inset: 0;
-    width: 100% !important;
-    height: 100% !important;
   }
 
   /* ── Upload ─────────────────────────────────────────── */
@@ -806,7 +826,6 @@
     text-transform: uppercase;
     margin-bottom: 10px;
   }
-
   .cfg-row {
     display: flex;
     align-items: center;
@@ -828,7 +847,6 @@
     text-align: right;
     flex-shrink: 0;
   }
-
   .cfg-slider {
     flex: 1;
     height: 3px;
@@ -853,6 +871,42 @@
     height: 3px;
     background: rgba(0, 255, 65, 0.15);
     border-radius: 2px;
+  }
+
+  .cfg-color-remove {
+    background: none;
+    border: 1px solid rgba(255, 80, 80, 0.3);
+    border-radius: 4px;
+    color: rgba(255, 80, 80, 0.6);
+    font-size: 0.85rem;
+    width: 22px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.2s;
+  }
+  .cfg-color-remove:hover {
+    border-color: rgba(255, 80, 80, 0.9);
+    color: #ff5050;
+  }
+  .cfg-color-add {
+    background: none;
+    border: 1px dashed rgba(0, 255, 65, 0.25);
+    border-radius: 6px;
+    color: rgba(0, 255, 65, 0.5);
+    font-family: 'Segoe UI', sans-serif;
+    font-size: 0.7rem;
+    padding: 4px 0;
+    cursor: pointer;
+    transition: all 0.2s;
+    width: 100%;
+  }
+  .cfg-color-add:hover {
+    border-color: rgba(0, 255, 65, 0.6);
+    color: #00ff41;
   }
 
   .cfg-color {

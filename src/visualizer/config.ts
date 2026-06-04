@@ -1,62 +1,87 @@
 export type ColorMode = 'solid' | 'gradient' | 'audio' | 'hue';
 
-export interface VisualizerConfig {
-  // Color
-  colorMode: ColorMode;
-  color1: string;
-  color2: string;
+export interface ColorConfig {
+  mode: ColorMode;
+  colors: string[];
   hueSpeed: number;
-  // Sphere
+}
+
+export interface SphereConfig {
   baseRadius: number;
   bassScale: number;
   feather: number;
-  // Displacement
-  displacement: number;
+}
+
+export interface DisplacementConfig {
+  amplitude: number;
   noiseScale: number;
   flowSpeed: number;
-  // Particles
-  pointSize: number;
+}
+
+export interface ParticlesConfig {
+  size: number;
   opacity: number;
-  sparkle: number;
   softness: number;
-  colorVariance: number;
-  // Background
-  bgColor: string;
-  // Bloom
-  bloomStrength: number;
-  bloomRadius: number;
-  bloomThreshold: number;
-  // Audio
+  sparkle: number;
+  variance: number;
+}
+
+export interface BloomConfig {
+  strength: number;
+  radius: number;
+  threshold: number;
+}
+
+export interface AudioConfig {
   attackSpeed: number;
   releaseSpeed: number;
   bassBoost: number;
   energyBoost: number;
 }
 
+export interface VisualizerConfig {
+  color: ColorConfig;
+  sphere: SphereConfig;
+  displacement: DisplacementConfig;
+  particles: ParticlesConfig;
+  bloom: BloomConfig;
+  audio: AudioConfig;
+}
+
 export const DEFAULTS: Readonly<VisualizerConfig> = {
-  colorMode: 'audio',
-  color1: '#fa0000',
-  color2: '#0066ff',
-  hueSpeed: 0.05,
-  baseRadius: 1.4,
-  bassScale: 0.5,
-  feather: 0.45,
-  displacement: 0.35,
-  noiseScale: 2.2,
-  flowSpeed: 0.15,
-  pointSize: 5.0,
-  opacity: 0.4,
-  sparkle: 1.5,
-  softness: 0.12,
-  colorVariance: 0.25,
-  bgColor: '#000000',
-  bloomStrength: 0.15,
-  bloomRadius: 0.85,
-  bloomThreshold: 0.0,
-  attackSpeed: 0.3,
-  releaseSpeed: 0.05,
-  bassBoost: 0.5,
-  energyBoost: 1.0,
+  color: {
+    mode: 'audio',
+    colors: ['#fa0000', '#0066ff'],
+    hueSpeed: 0.05,
+  },
+  sphere: {
+    baseRadius: 1.4,
+    bassScale: 0.5,
+    feather: 0.45,
+  },
+  displacement: {
+    amplitude: 0.35,
+    noiseScale: 2.2,
+    flowSpeed: 0.15,
+  },
+  particles: {
+    size: 5.0,
+    opacity: 0.4,
+    softness: 0.12,
+    sparkle: 1.5,
+    variance: 0.25,
+  },
+  bloom: {
+    strength: 0.15,
+    radius: 0.85,
+    threshold: 0.0,
+  },
+  audio: {
+    attackSpeed: 0.3,
+    releaseSpeed: 0.05,
+    bassBoost: 0.5,
+    energyBoost: 1.0,
+  },
 };
 
 export const COLOR_MODES: ReadonlyArray<{ v: ColorMode; l: string }> = [
