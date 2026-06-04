@@ -2,7 +2,7 @@
   import { ref, reactive, onMounted, onUnmounted, watchEffect } from 'vue';
   import { DEFAULTS, COLOR_MODES } from '../visualizer/config';
   import type { VisualizerConfig } from '../visualizer/config';
-  import { GLSLAudioVisualizer } from 'glsl-audio-visualizer';
+  import { GLSLAudioVisualizer } from '../lib/GLSLAudioVisualizer';
 
   // ─── Settings ─────────────────────────────────────────────────────────────────
   const cfgOpen = ref(false);
