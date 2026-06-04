@@ -1,24 +1,39 @@
 {
   "name": "glsl-audio-visualizer",
-  "private": true,
-  "version": "0.0.0",
+  "version": "1.0.1",
   "type": "module",
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/glsl-audio-visualizer.cjs",
+  "module": "./dist/glsl-audio-visualizer.es.js",
+  "types": "./dist/src/lib/GLSLAudioVisualizer.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/glsl-audio-visualizer.es.js",
+      "require": "./dist/glsl-audio-visualizer.cjs",
+      "types": "./dist/src/lib/GLSLAudioVisualizer.d.ts"
+    }
+  },
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
+    "build:lib": "vite build --config vite.lib.config.ts",
     "preview": "vite preview"
   },
-  "dependencies": {
-    "@types/three": "^0.184.1",
-    "three": "^0.184.0",
-    "vue": "^3.5.34"
+  "peerDependencies": {
+    "three": ">=0.150.0"
   },
   "devDependencies": {
     "@types/node": "^24.12.3",
+    "@types/three": "^0.184.1",
     "@vitejs/plugin-vue": "^6.0.6",
     "@vue/tsconfig": "^0.9.1",
+    "three": "^0.184.0",
     "typescript": "~6.0.2",
     "vite": "^8.0.12",
+    "vite-plugin-dts": "^4.5.4",
+    "vue": "^3.5.34",
     "vue-tsc": "^3.2.8"
   }
 }
